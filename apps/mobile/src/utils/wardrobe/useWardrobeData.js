@@ -74,6 +74,11 @@ export function useWardrobeData(options = {}) {
   const fetchGlobalStats = async () => {
     try {
       console.log("📊 Fetching global stats...");
+      console.log("🔍 Base URL:", process.env.EXPO_PUBLIC_BASE_URL);
+      if (!process.env.EXPO_PUBLIC_BASE_URL) {
+        console.error("❌ EXPO_PUBLIC_BASE_URL is not set!");
+        throw new Error("EXPO_PUBLIC_BASE_URL environment variable is not configured");
+      }
       const response = await fetch("/api/stats?include=categories");
       if (!response.ok) throw new Error("Failed to fetch stats");
 
@@ -108,6 +113,11 @@ export function useWardrobeData(options = {}) {
 
   const fetchCategories = async () => {
     try {
+      console.log("🔍 Fetching categories, Base URL:", process.env.EXPO_PUBLIC_BASE_URL);
+      if (!process.env.EXPO_PUBLIC_BASE_URL) {
+        console.error("❌ EXPO_PUBLIC_BASE_URL is not set!");
+        throw new Error("EXPO_PUBLIC_BASE_URL environment variable is not configured");
+      }
       const response = await fetch("/api/categories");
       if (!response.ok) throw new Error("Failed to fetch categories");
       const data = await response.json();
@@ -183,18 +193,32 @@ export function useWardrobeData(options = {}) {
         params.append("search", options.search.trim());
       }
 
-      const baseUrl = process.env.EXPO_PUBLIC_BASE_URL || "";
-      const fullUrl = `${baseUrl}/api/clothing?${params.toString()}`;
+      // 🔧 检查环境变量
+      const baseUrl = process.env.EXPO_PUBLIC_BASE_URL;
+      if (!baseUrl) {
+        console.error("❌ EXPO_PUBLIC_BASE_URL is not set!");
+        throw new Error(
+          "EXPO_PUBLIC_BASE_URL environment variable is not configured. " +
+          "Please set it in apps/mobile/.env file. " +
+          "For tunnel mode, use the tunnel URL. For LAN mode, use your local IP."
+        );
+      }
+      
+      // 🔥 构建完整 URL（移除末尾的斜杠以避免双斜杠）
+      const baseUrlClean = baseUrl.replace(/\/$/, '');
+      const fullUrl = `${baseUrlClean}/api/clothing?${params.toString()}`;
       console.log("🔍 Full URL:", fullUrl);
+      console.log("🔍 Base URL from env:", baseUrl);
 
-      // 🔧 优化超时设置 - 减少到8秒，与后端10秒超时保持安全边际
+      // 🔧 优化超时设置 - 增加到15秒，给 ngrok 和网络更多时间
       const controller = new AbortController();
       const timeoutId = setTimeout(() => {
-        console.log("⏰ Request timeout after 8 seconds");
+        console.log("⏰ Request timeout after 15 seconds");
         controller.abort();
-      }, 8000); // 8秒超时
+      }, 15000); // 15秒超时
 
-      const response = await fetch(`/api/clothing?${params.toString()}`, {
+      // 🔥 使用完整 URL 而不是相对路径
+      const response = await fetch(fullUrl, {
         method: "GET",
         signal: controller.signal,
         headers: {
@@ -233,12 +257,16 @@ export function useWardrobeData(options = {}) {
         timestamp: data.timestamp,
       });
 
-      // 🔥 更新数据状态
+      // 🔥 更新数据状态 - 添加安全检查
+      const items = Array.isArray(data.items) ? data.items : [];
       if (reset) {
-        setClothingItems(data.items || []);
+        setClothingItems(items);
       } else {
         // 加载更多时，合并数据
-        setClothingItems((prev) => [...prev, ...(data.items || [])]);
+        setClothingItems((prev) => {
+          const prevItems = Array.isArray(prev) ? prev : [];
+          return [...prevItems, ...items];
+        });
       }
 
       // 🔥 更新分页状态 - 优先使用全局统计的总数，但避免覆盖null值
@@ -284,8 +312,8 @@ export function useWardrobeData(options = {}) {
       }
 
       // Additional error diagnostics for other errors
-      if (error.name === "AbortError") {
-        console.error("❌ Request timed out after 8 seconds");
+      if (error.name === "AbortError" || error.message?.includes("canceled")) {
+        console.error("❌ Request timed out or was canceled");
         Alert.alert(
           "请求超时",
           "查询时间过长，请尝试：\n• 使用更具体的搜索条件\n• 减少搜索关键词\n• 检查网络连接",

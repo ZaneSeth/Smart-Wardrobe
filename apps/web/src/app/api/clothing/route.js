@@ -1,4 +1,4 @@
-import sql from "@/app/api/utils/sql";
+import { supabaseAdmin } from "@/utils/supabase";
 import queryCache from "@/app/api/utils/queryCache";
 
 // 🧹 Helper function: 清理文本字段的首尾空格
@@ -57,191 +57,83 @@ export async function GET(request) {
       return Response.json(cached);
     }
 
-    // 🚀 优化：轻量级查询避免不必要的JOIN
-    let baseQuery;
-    if (lightweight) {
-      // 🚀 轻量级：只JOIN分类表，避免favorites JOIN
-      // 🔥 添加 brand 字段，确保品牌信息显示
-      baseQuery = `
-        SELECT c.id, c.name, c.category_id, c.image_url, c.color, c.brand, c.season, c.created_at, c.item_number,
-               cat.name as category_name, cat.icon as category_icon
-        FROM clothing_items c
-        LEFT JOIN categories cat ON c.category_id = cat.id
-        WHERE 1=1
-      `;
-    } else {
-      // 完整查询
-      baseQuery = `
-        SELECT c.*, cat.name as category_name, cat.icon as category_icon,
-               COALESCE(f.category_type, '') as favorite_type,
-               COALESCE(f.group_name, '') as group_name,
-               COALESCE(f.rating, 0) as favorite_rating,
-               c.processed_image_url,
-               c.mask_image_url,
-               c.background_removal_applied,
-               c.processing_metadata
-        FROM clothing_items c
-        LEFT JOIN categories cat ON c.category_id = cat.id
-        LEFT JOIN favorites f ON c.id = f.clothing_item_id
-        WHERE 1=1
-      `;
-    }
-
-    const params = [];
-    let paramCount = 0;
-
-    if (category) {
-      paramCount++;
-      baseQuery += ` AND c.category_id = $${paramCount}`;
-      params.push(category);
-    }
-
-    if (season) {
-      paramCount++;
-      baseQuery += ` AND c.season = $${paramCount}`;
-      params.push(season);
-    }
-
-    if (color) {
-      paramCount++;
-      baseQuery += ` AND c.color ILIKE $${paramCount}`;
-      params.push(`%${color}%`);
-    }
-
-    // 🔧 优化搜索功能 - 🔥 修复2：只搜索用户可见的核心字段
-    if (search && search.trim()) {
-      const searchTerms = search.trim().split(/\s+/);
-      const searchConditions = [];
-
-      searchTerms.forEach((term) => {
-        const searchPattern = `%${term}%`;
-
-        // 🔥 修复2：只搜索用户可见的核心字段
-        // - name: 衣物名称（用户可见）
-        // - brand: 品牌（用户可见）
-        // - color: 颜色（用户可见）
-        // - category.name: 分类名称（用户可见）
-        // 移除：tags, storage_location, size_info, season, favorites 等不可见或干扰字段
-
-        const nameParam = ++paramCount;
-        const brandParam = ++paramCount;
-        const colorParam = ++paramCount;
-        const catParam = ++paramCount;
-
-        params.push(searchPattern, searchPattern, searchPattern, searchPattern);
-
-        // 🔥 精简搜索条件：只匹配核心可见字段
-        let condition = `
-          (c.name ILIKE $${nameParam} 
-           OR c.brand ILIKE $${brandParam}
-           OR c.color ILIKE $${colorParam}
-           OR cat.name ILIKE $${catParam})
-        `;
-
-        searchConditions.push(condition);
-      });
-
-      if (searchConditions.length > 0) {
-        // 🔥 多个搜索词之间用 OR 连接
-        // 例如："黑色 上装" 会匹配 (name包含"黑色" OR brand包含"黑色" OR ...) OR (name包含"上装" OR ...)
-        baseQuery += ` AND (${searchConditions.join(" OR ")})`;
-      }
-    }
-
-    // 🔧 优化COUNT查询 - 智能决定是否需要JOIN
-    let countQuery = `SELECT COUNT(DISTINCT c.id) as count FROM clothing_items c`;
-    const countParams = [];
-    let countParamIndex = 0;
-    let countConditions = " WHERE 1=1";
-
-    // 🚀 只在真正需要时才JOIN
-    const needsCategoryJoin = category || (search && search.trim());
-    const needsFavoritesJoin = !lightweight && search && search.trim();
-
-    if (needsCategoryJoin) {
-      countQuery += " LEFT JOIN categories cat ON c.category_id = cat.id";
-    }
-
-    if (needsFavoritesJoin) {
-      countQuery += " LEFT JOIN favorites f ON c.id = f.clothing_item_id";
-    }
-
-    // 🔧 应用相同的过滤条件
-    if (category) {
-      countParamIndex++;
-      countConditions += ` AND c.category_id = $${countParamIndex}`;
-      countParams.push(category);
-    }
-
-    if (season) {
-      countParamIndex++;
-      countConditions += ` AND c.season = $${countParamIndex}`;
-      countParams.push(season);
-    }
-
-    if (color) {
-      countParamIndex++;
-      countConditions += ` AND c.color ILIKE $${countParamIndex}`;
-      countParams.push(`%${color}%`);
-    }
-
-    // 🔧 优化COUNT查询的搜索条件
-    if (search && search.trim()) {
-      const searchTerms = search.trim().split(/\s+/);
-      const searchConditions = [];
-
-      searchTerms.forEach((term) => {
-        const searchPattern = `%${term}%`;
-
-        // 🔥 修复：COUNT查询也只搜索核心可见字段，与主查询保持一致
-        const nameParam = ++countParamIndex;
-        const brandParam = ++countParamIndex;
-        const colorParam = ++countParamIndex;
-
-        countParams.push(searchPattern, searchPattern, searchPattern);
-
-        let condition = `
-          (c.name ILIKE $${nameParam} 
-           OR c.brand ILIKE $${brandParam}
-           OR c.color ILIKE $${colorParam}
-        `;
-
-        if (needsCategoryJoin) {
-          const catParam = ++countParamIndex;
-          countParams.push(searchPattern);
-          condition += ` OR cat.name ILIKE $${catParam}`;
-        }
-
-        condition += ")";
-        searchConditions.push(condition);
-      });
-
-      if (searchConditions.length > 0) {
-        // 🔥 多个搜索词之间用 OR 连接
-        countConditions += ` AND (${searchConditions.join(" OR ")})`;
-      }
-    }
-
-    const finalCountQuery = countQuery + countConditions;
-
-    // 🔧 添加查询超时保护和分页参数
-    params.push(limit, offset);
-    const finalQuery =
-      baseQuery +
-      ` ORDER BY c.created_at DESC LIMIT $${paramCount + 1} OFFSET $${paramCount + 2}`;
-
-    console.log("🔍 Executing queries with timeout protection...");
+    // 🔧 使用 Supabase client 构建查询
+    console.log("🔍 Building Supabase queries...");
     const queryStartTime = Date.now();
 
-    // 🚀 并行执行count和items查询以提升性能，添加超时保护
-    let countResult, items;
+    // 构建基础查询
+    let itemsQuery = supabaseAdmin
+      .from("clothing_items")
+      .select(
+        lightweight
+          ? "id, name, category_id, image_url, color, brand, season, created_at, item_number, categories(name, icon)"
+          : "*, categories(name, icon), favorites(category_type, group_name, rating)"
+      );
+
+    // 应用过滤条件
+    if (category) {
+      itemsQuery = itemsQuery.eq("category_id", category);
+    }
+
+    if (season) {
+      itemsQuery = itemsQuery.eq("season", season);
+    }
+
+    if (color) {
+      itemsQuery = itemsQuery.ilike("color", `%${color}%`);
+    }
+
+    // 处理搜索条件
+    if (search && search.trim()) {
+      const searchTerms = search.trim().split(/\s+/);
+      // Supabase 的 or() 方法格式：column1.ilike.value1,column2.ilike.value2
+      // 对于多个搜索词，每个词需要匹配 name, brand, color 中的任意一个
+      const orConditions = [];
+      searchTerms.forEach((term) => {
+        orConditions.push(`name.ilike.%${term}%`);
+        orConditions.push(`brand.ilike.%${term}%`);
+        orConditions.push(`color.ilike.%${term}%`);
+      });
+      // 使用 or() 方法，多个条件用逗号分隔
+      itemsQuery = itemsQuery.or(orConditions.join(","));
+    }
+
+    // 应用分页
+    itemsQuery = itemsQuery.order("created_at", { ascending: false }).range(offset, offset + limit - 1);
+
+    // COUNT 查询（使用相同的过滤条件）
+    let countQuery = supabaseAdmin
+      .from("clothing_items")
+      .select("*", { count: "exact", head: true });
+
+    if (category) {
+      countQuery = countQuery.eq("category_id", category);
+    }
+
+    if (season) {
+      countQuery = countQuery.eq("season", season);
+    }
+
+    if (color) {
+      countQuery = countQuery.ilike("color", `%${color}%`);
+    }
+
+    if (search && search.trim()) {
+      const searchTerms = search.trim().split(/\s+/);
+      const orConditions = [];
+      searchTerms.forEach((term) => {
+        orConditions.push(`name.ilike.%${term}%`);
+        orConditions.push(`brand.ilike.%${term}%`);
+        orConditions.push(`color.ilike.%${term}%`);
+      });
+      countQuery = countQuery.or(orConditions.join(","));
+    }
+
+    // 🚀 并行执行count和items查询
+    let countResult, itemsResult;
 
     try {
-      // 🔧 使用Promise.race添加查询超时（10秒）
-      const queryPromise = Promise.all([
-        sql(finalCountQuery, countParams),
-        sql(finalQuery, params),
-      ]);
+      const queryPromise = Promise.all([countQuery, itemsQuery]);
 
       const timeoutPromise = new Promise((_, reject) =>
         setTimeout(
@@ -250,32 +142,52 @@ export async function GET(request) {
         ),
       );
 
-      [countResult, items] = await Promise.race([queryPromise, timeoutPromise]);
+      [countResult, itemsResult] = await Promise.race([queryPromise, timeoutPromise]);
 
       const queryTime = Date.now() - queryStartTime;
       console.log(`✅ Queries completed in ${queryTime}ms`);
+
+      if (countResult.error) {
+        throw countResult.error;
+      }
+      if (itemsResult.error) {
+        throw itemsResult.error;
+      }
     } catch (error) {
       const queryTime = Date.now() - queryStartTime;
       console.error(`❌ Query failed after ${queryTime}ms:`, error);
       throw error;
     }
 
-    const totalCount = countResult[0].count;
+    const totalCount = countResult.count || 0;
+    const items = itemsResult.data || [];
 
     console.log("✅ Query successful, found", items.length, "items");
 
     // 格式化返回数据
     const formattedItems = items.map((item) => {
+      // 处理 Supabase 返回的嵌套结构
+      const category = Array.isArray(item.categories) ? item.categories[0] : item.categories;
+      const favorite = Array.isArray(item.favorites) ? item.favorites[0] : item.favorites;
+
       const baseItem = {
         ...item,
         tags: item.tags || [],
+        category_name: category?.name || null,
+        category_icon: category?.icon || null,
       };
+
+      // 清理嵌套对象（Supabase 返回的格式）
+      delete baseItem.categories;
+      if (baseItem.favorites) {
+        delete baseItem.favorites;
+      }
 
       if (!lightweight) {
         baseItem.favorite_info = {
-          type: item.favorite_type,
-          group_name: item.group_name,
-          rating: item.favorite_rating,
+          type: favorite?.category_type || null,
+          group_name: favorite?.group_name || null,
+          rating: favorite?.rating || 0,
         };
 
         // 🔧 优化：只返回必要的背景移除信息，排除大型元数据

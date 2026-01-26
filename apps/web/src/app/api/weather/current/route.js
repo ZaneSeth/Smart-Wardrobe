@@ -80,10 +80,35 @@ export async function GET(request) {
     );
 
     if (!response.ok) {
-      throw new Error(`Weather API error: ${response.status}`);
+      const errorText = await response.text();
+      console.error("❌ [Weather API] OpenWeatherMap API error:", {
+        status: response.status,
+        statusText: response.statusText,
+        error: errorText,
+      });
+      
+      // 解析错误信息
+      let errorDetails = `HTTP ${response.status}`;
+      try {
+        const errorData = JSON.parse(errorText);
+        if (errorData.message) {
+          errorDetails = errorData.message;
+        }
+      } catch (e) {
+        // 如果不是 JSON，使用原始文本
+        errorDetails = errorText || errorDetails;
+      }
+      
+      throw new Error(`Weather API error: ${response.status} - ${errorDetails}`);
     }
 
     const data = await response.json();
+    
+    // 验证返回数据
+    if (!data.main || !data.weather || !data.weather[0]) {
+      console.error("❌ [Weather API] Invalid response data:", data);
+      throw new Error("OpenWeatherMap API 返回的数据格式无效");
+    }
 
     return Response.json({
       temperature: Math.round(data.main.temp),
@@ -99,8 +124,26 @@ export async function GET(request) {
     });
   } catch (error) {
     console.error("❌ Error fetching weather:", error);
+    console.error("❌ Error stack:", error.stack);
+    
+    // 提供更详细的错误信息
+    let errorMessage = "获取天气失败";
+    let errorDetails = error.message;
+    
+    if (error.message.includes("API key")) {
+      errorMessage = "天气 API 配置错误";
+      errorDetails = "OpenWeatherMap API key 未配置或无效";
+    } else if (error.message.includes("fetch")) {
+      errorMessage = "网络连接失败";
+      errorDetails = "无法连接到 OpenWeatherMap API，请检查网络连接";
+    }
+    
     return Response.json(
-      { error: "获取天气失败", details: error.message },
+      { 
+        error: errorMessage, 
+        details: errorDetails,
+        timestamp: new Date().toISOString(),
+      },
       { status: 500 },
     );
   }

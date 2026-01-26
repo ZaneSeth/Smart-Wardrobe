@@ -54,8 +54,21 @@ const fetchToWeb = async function fetchWithHeaders(...args: Params) {
 
   let finalInput = input;
   const baseURL = isSecondPartyURL(url) ? secondPartyURL : firstPartyURL;
-  if (typeof input === 'string') {
-    finalInput = input.startsWith('/') ? `${baseURL}${input}` : input;
+  
+  // 🔧 添加调试日志和错误检查
+  if (typeof input === 'string' && input.startsWith('/')) {
+    if (!baseURL) {
+      console.error('❌ EXPO_PUBLIC_BASE_URL is not set! Cannot make API request:', input);
+      throw new Error(
+        `EXPO_PUBLIC_BASE_URL environment variable is not configured. ` +
+        `Please set EXPO_PUBLIC_BASE_URL in apps/mobile/.env file. ` +
+        `For tunnel mode, use the tunnel URL. For LAN mode, use your local IP (e.g., http://192.168.1.100:4000)`
+      );
+    }
+    finalInput = `${baseURL}${input}`;
+    console.log('🔍 [fetch] Building URL:', { original: input, baseURL, final: finalInput });
+  } else if (typeof input === 'string') {
+    finalInput = input;
   } else {
     return expoFetch(input, init);
   }

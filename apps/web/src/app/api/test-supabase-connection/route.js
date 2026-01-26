@@ -1,56 +1,75 @@
-import sql from "@/app/api/utils/sql";
+import { Pool } from "@neondatabase/serverless";
+import { supabaseAdmin } from "@/utils/supabase";
 
 export async function GET(request) {
+  let pool = null;
   try {
     console.log("Testing Supabase connection...");
 
+    // 检查数据库连接字符串
+    if (!process.env.DATABASE_URL) {
+      throw new Error("DATABASE_URL environment variable is not set");
+    }
+
+    // 创建 PostgreSQL 连接池
+    pool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+    });
+
     // 测试基本的数据库连接
-    const [result] = await sql`SELECT 1 as test_connection`;
+    const connectionResult = await pool.query("SELECT 1 as test_connection");
+    const result = connectionResult.rows[0];
 
     // 测试表结构
-    const tables = await sql`
+    const tablesResult = await pool.query(`
       SELECT table_name 
       FROM information_schema.tables 
       WHERE table_schema = 'public' 
       ORDER BY table_name
-    `;
+    `);
+    const tables = tablesResult.rows;
 
     // 测试各个主要表的记录数
     const tableCounts = {};
 
     try {
-      const [clothingCount] =
-        await sql`SELECT COUNT(*) as count FROM clothing_items`;
-      tableCounts.clothing_items = parseInt(clothingCount.count);
+      const clothingResult = await pool.query(
+        "SELECT COUNT(*) as count FROM clothing_items"
+      );
+      tableCounts.clothing_items = parseInt(clothingResult.rows[0].count);
     } catch (error) {
       tableCounts.clothing_items = `Error: ${error.message}`;
     }
 
     try {
-      const [favoritesCount] =
-        await sql`SELECT COUNT(*) as count FROM favorites`;
-      tableCounts.favorites = parseInt(favoritesCount.count);
+      const favoritesResult = await pool.query(
+        "SELECT COUNT(*) as count FROM favorites"
+      );
+      tableCounts.favorites = parseInt(favoritesResult.rows[0].count);
     } catch (error) {
       tableCounts.favorites = `Error: ${error.message}`;
     }
 
     try {
-      const [categoriesCount] =
-        await sql`SELECT COUNT(*) as count FROM categories`;
-      tableCounts.categories = parseInt(categoriesCount.count);
+      const categoriesResult = await pool.query(
+        "SELECT COUNT(*) as count FROM categories"
+      );
+      tableCounts.categories = parseInt(categoriesResult.rows[0].count);
     } catch (error) {
       tableCounts.categories = `Error: ${error.message}`;
     }
 
     try {
-      const [outfitsCount] = await sql`SELECT COUNT(*) as count FROM outfits`;
-      tableCounts.outfits = parseInt(outfitsCount.count);
+      const outfitsResult = await pool.query(
+        "SELECT COUNT(*) as count FROM outfits"
+      );
+      tableCounts.outfits = parseInt(outfitsResult.rows[0].count);
     } catch (error) {
       tableCounts.outfits = `Error: ${error.message}`;
     }
 
     // 检查外键约束
-    const foreignKeys = await sql`
+    const foreignKeysResult = await pool.query(`
       SELECT 
         tc.constraint_name, 
         tc.table_name, 
@@ -65,12 +84,26 @@ export async function GET(request) {
           ON ccu.constraint_name = tc.constraint_name
       WHERE constraint_type = 'FOREIGN KEY'
       ORDER BY tc.table_name, tc.constraint_name
-    `;
+    `);
+    const foreignKeys = foreignKeysResult.rows;
+
+    // 测试 Supabase 客户端连接
+    let supabaseStatus = "unknown";
+    try {
+      const { data, error } = await supabaseAdmin
+        .from("categories")
+        .select("id")
+        .limit(1);
+      supabaseStatus = error ? `Error: ${error.message}` : "✅ 连接成功";
+    } catch (supabaseError) {
+      supabaseStatus = `Error: ${supabaseError.message}`;
+    }
 
     const connectionInfo = {
       status: "success",
       timestamp: new Date().toISOString(),
       testQuery: result ? "✅ 连接成功" : "❌ 连接失败",
+      supabaseClient: supabaseStatus,
       database: {
         tables: tables.map((t) => t.table_name),
         tableCounts,
@@ -87,6 +120,8 @@ export async function GET(request) {
         dbUrlPrefix: process.env.DATABASE_URL
           ? process.env.DATABASE_URL.substring(0, 20) + "..."
           : "Not set",
+        hasSupabaseUrl: !!process.env.NEXT_PUBLIC_SUPABASE_URL,
+        hasSupabaseKey: !!process.env.SUPABASE_SERVICE_ROLE_KEY,
       },
     };
 
@@ -110,9 +145,16 @@ export async function GET(request) {
           dbUrlPrefix: process.env.DATABASE_URL
             ? process.env.DATABASE_URL.substring(0, 20) + "..."
             : "Not set",
+          hasSupabaseUrl: !!process.env.NEXT_PUBLIC_SUPABASE_URL,
+          hasSupabaseKey: !!process.env.SUPABASE_SERVICE_ROLE_KEY,
         },
       },
       { status: 500 },
     );
+  } finally {
+    // 确保关闭数据库连接
+    if (pool) {
+      await pool.end();
+    }
   }
 }

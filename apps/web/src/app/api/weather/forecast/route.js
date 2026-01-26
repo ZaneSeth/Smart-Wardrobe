@@ -101,8 +101,24 @@ export async function GET(request) {
 
     if (!response.ok) {
       const errorText = await response.text();
-      console.error("❌ [Forecast API] OpenWeather API error:", errorText);
-      throw new Error(`Weather API error: ${response.status}`);
+      console.error("❌ [Forecast API] OpenWeather API error:", {
+        status: response.status,
+        statusText: response.statusText,
+        error: errorText,
+      });
+      
+      // 解析错误信息
+      let errorDetails = `HTTP ${response.status}`;
+      try {
+        const errorData = JSON.parse(errorText);
+        if (errorData.message) {
+          errorDetails = errorData.message;
+        }
+      } catch (e) {
+        errorDetails = errorText || errorDetails;
+      }
+      
+      throw new Error(`Weather API error: ${response.status} - ${errorDetails}`);
     }
 
     const data = await response.json();

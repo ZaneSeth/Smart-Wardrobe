@@ -31,6 +31,9 @@ yarn-error.*
 
 # local env files
 .env*.local
+.env
+# Keep .env.example for reference
+!.env.example
 
 # typescript
 *.tsbuildinfo

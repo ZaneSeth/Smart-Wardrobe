@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef, useEffect } from "react";
 import { View, Text, TouchableOpacity } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Image } from "expo-image";
@@ -22,6 +22,16 @@ export function GradientImageBackground({
   customBackground = null,
   forceGradient = false,
 }) {
+  // 🔒 跟踪组件挂载状态，防止卸载后的回调导致闪退
+  const isMountedRef = useRef(true);
+  
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   // 🔍 增强的抠图检测逻辑
   const shouldUseGradient =
     forceGradient || hasProcessedImage || shouldUseGradientBackground(item);
@@ -51,21 +61,34 @@ export function GradientImageBackground({
   // 如果不应该使用渐变背景，使用常规显示
   if (!shouldUseGradient) {
     console.log(`📷 [GradientBG] Using regular display for item ${item?.id}`);
+    // 🔒 验证 URL 有效性
+    const isValidUrl = displayImageUrl && 
+      typeof displayImageUrl === 'string' && 
+      (displayImageUrl.startsWith('http://') || displayImageUrl.startsWith('https://') || displayImageUrl.startsWith('file://'));
+    
     return (
       <View style={style}>
-        {displayImageUrl ? (
+        {isValidUrl ? (
           <Image
             source={{ uri: displayImageUrl }}
             style={[{ width: "100%", height: "100%" }, imageStyle]}
             contentFit={contentFit}
             transition={200}
             onLoad={() => {
+              // 🔒 检查组件是否仍挂载
+              if (!isMountedRef.current) return;
               console.log(
                 `✅ [GradientBG] Regular image loaded: ${displayImageUrl}`,
               );
             }}
             onError={(error) => {
+              // 🔒 检查组件是否仍挂载
+              if (!isMountedRef.current) return;
               console.log(`❌ [GradientBG] Regular image error:`, error);
+              // 防止图片加载错误导致闪退
+              if (error && typeof error.preventDefault === 'function') {
+                error.preventDefault();
+              }
             }}
           />
         ) : (
@@ -93,9 +116,14 @@ export function GradientImageBackground({
     `✨ [GradientBG] Applying ${backgroundScheme.name} gradient for item ${item?.id}`,
   );
 
+  // 🔒 验证 URL 有效性
+  const isValidUrl = displayImageUrl && 
+    typeof displayImageUrl === 'string' && 
+    (displayImageUrl.startsWith('http://') || displayImageUrl.startsWith('https://') || displayImageUrl.startsWith('file://'));
+
   return (
     <View style={style}>
-      {displayImageUrl ? (
+      {isValidUrl ? (
         <View style={{ width: "100%", height: "100%", position: "relative" }}>
           {/* 🌈 美观的渐变背景层 - 抠图统一使用淡灰色 */}
           <LinearGradient
@@ -130,13 +158,21 @@ export function GradientImageBackground({
             contentFit={hasProcessedImage ? "contain" : contentFit} // 抠图使用contain以显示完整轮廓
             transition={200}
             onLoad={() => {
+              // 🔒 检查组件是否仍挂载
+              if (!isMountedRef.current) return;
               console.log(
                 `✨ [GradientBG] ${hasProcessedImage ? "Processed" : "Regular"} image loaded with ${backgroundScheme.name} background:`,
                 displayImageUrl,
               );
             }}
             onError={(error) => {
+              // 🔒 检查组件是否仍挂载
+              if (!isMountedRef.current) return;
               console.log(`❌ [GradientBG] Image load error:`, error);
+              // 防止图片加载错误导致闪退
+              if (error && typeof error.preventDefault === 'function') {
+                error.preventDefault();
+              }
             }}
           />
 

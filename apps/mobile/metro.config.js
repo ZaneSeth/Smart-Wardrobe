@@ -88,13 +88,25 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 
 const cacheDir = path.join(__dirname, 'caches');
 
+// 确保缓存目录存在
+if (!fs.existsSync(cacheDir)) {
+  fs.mkdirSync(cacheDir, { recursive: true });
+}
+
+// 确保 .metro-cache 子目录也存在
+const metroCacheDir = path.join(cacheDir, '.metro-cache');
+if (!fs.existsSync(metroCacheDir)) {
+  fs.mkdirSync(metroCacheDir, { recursive: true });
+}
+
 config.cacheStores = () => [
   new FileStore({
-    root: path.join(cacheDir, '.metro-cache'),
+    root: metroCacheDir,
   }),
 ];
 config.resetCache = false;
-config.fileMapCacheDirectory = cacheDir;
+// 注意：fileMapCacheDirectory 可能不是有效的 Metro 配置项，如果仍有警告可以注释掉
+// config.fileMapCacheDirectory = cacheDir;
 config.reporter = {
   ...config.reporter,
   update: (event) => {

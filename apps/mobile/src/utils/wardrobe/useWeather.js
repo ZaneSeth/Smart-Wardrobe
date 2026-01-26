@@ -111,8 +111,19 @@ export function useWeather() {
       setLocation(locationObj);
 
       // 4. 并行调用两个天气API
+      const baseUrl = process.env.EXPO_PUBLIC_BASE_URL;
+      if (!baseUrl) {
+        throw new Error(
+          "EXPO_PUBLIC_BASE_URL environment variable is not configured. " +
+          "Please set it in apps/mobile/.env file."
+        );
+      }
+      console.log("🌤️ [Weather] Base URL:", baseUrl);
+      
       const apiUrl = `/api/weather/current?lat=${latitude}&lon=${longitude}`;
       const forecastUrl = `/api/weather/forecast?lat=${latitude}&lon=${longitude}`;
+
+      console.log("🌤️ [Weather] Fetching:", { apiUrl, forecastUrl });
 
       const [currentResponse, forecastResponse] = await Promise.all([
         fetch(apiUrl),
@@ -120,7 +131,9 @@ export function useWeather() {
       ]);
 
       if (!currentResponse.ok) {
-        throw new Error(`天气API错误: ${currentResponse.status}`);
+        const errorData = await currentResponse.json().catch(() => ({}));
+        const errorMessage = errorData.error || errorData.details || `天气API错误: ${currentResponse.status}`;
+        throw new Error(errorMessage);
       }
 
       const currentData = await currentResponse.json();

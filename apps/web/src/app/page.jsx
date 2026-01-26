@@ -1,8 +1,133 @@
 "use client";
 
 import React from "react";
+import { useNavigate } from "react-router";
 
 export default function HomePage() {
+  const [user, setUser] = React.useState(null);
+  const [loading, setLoading] = React.useState(true);
+  const navigate = useNavigate();
+
+  // 直接调用 API 获取 session
+  React.useEffect(() => {
+    async function checkSession() {
+      try {
+        const response = await fetch("/api/auth/session", {
+          credentials: "include", // 重要：包含 cookies
+        });
+        if (response.ok) {
+          const data = await response.json();
+          if (data?.user) {
+            setUser(data.user);
+          }
+        }
+      } catch (error) {
+        console.error("Session check failed:", error);
+      } finally {
+        setLoading(false);
+      }
+    }
+    checkSession();
+  }, []);
+
+  // 如果正在加载，显示加载状态
+  if (loading) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+        }}
+      >
+        <div style={{ color: "white", fontSize: "18px" }}>加载中...</div>
+      </div>
+    );
+  }
+
+  // 如果已登录，显示欢迎信息
+  if (user) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+          fontFamily: "system-ui, sans-serif",
+        }}
+      >
+        <div
+          style={{
+            backgroundColor: "white",
+            borderRadius: "24px",
+            padding: "48px",
+            maxWidth: "500px",
+            width: "90%",
+            textAlign: "center",
+            boxShadow: "0 20px 60px rgba(0,0,0,0.3)",
+          }}
+        >
+          <h1 style={{ fontSize: "32px", fontWeight: "bold", marginBottom: "16px" }}>
+            👋 欢迎回来！
+          </h1>
+          <p style={{ fontSize: "16px", color: "#64748b", marginBottom: "32px" }}>
+            您已成功登录为: <strong>{user.email}</strong>
+          </p>
+          <div style={{ display: "flex", gap: "12px", justifyContent: "center", flexWrap: "wrap" }}>
+            <a
+              href="/api/test-rpc?type=all"
+              style={{
+                padding: "12px 24px",
+                backgroundColor: "#3b82f6",
+                color: "white",
+                borderRadius: "8px",
+                textDecoration: "none",
+                fontWeight: "600",
+                display: "inline-block",
+              }}
+            >
+              测试 RPC 功能
+            </a>
+            <a
+              href="/account/signup"
+              style={{
+                padding: "12px 24px",
+                backgroundColor: "white",
+                color: "#3b82f6",
+                border: "2px solid #3b82f6",
+                borderRadius: "8px",
+                textDecoration: "none",
+                fontWeight: "600",
+                display: "inline-block",
+              }}
+            >
+              注册新账号
+            </a>
+            <a
+              href="/account/logout"
+              style={{
+                padding: "12px 24px",
+                backgroundColor: "#ef4444",
+                color: "white",
+                borderRadius: "8px",
+                textDecoration: "none",
+                fontWeight: "600",
+                display: "inline-block",
+              }}
+            >
+              退出登录
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 未登录，显示原来的登录/注册页面
   return (
     <div
       style={{

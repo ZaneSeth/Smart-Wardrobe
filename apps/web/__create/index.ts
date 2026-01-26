@@ -108,20 +108,20 @@ if (process.env.AUTH_SECRET) {
       cookies: {
         csrfToken: {
           options: {
-            secure: true,
-            sameSite: 'none',
+            secure: process.env.AUTH_URL?.startsWith('https') ?? false,
+            sameSite: process.env.AUTH_URL?.startsWith('https') ? 'none' : 'lax',
           },
         },
         sessionToken: {
           options: {
-            secure: true,
-            sameSite: 'none',
+            secure: process.env.AUTH_URL?.startsWith('https') ?? false,
+            sameSite: process.env.AUTH_URL?.startsWith('https') ? 'none' : 'lax',
           },
         },
         callbackUrl: {
           options: {
-            secure: true,
-            sameSite: 'none',
+            secure: process.env.AUTH_URL?.startsWith('https') ?? false,
+            sameSite: process.env.AUTH_URL?.startsWith('https') ? 'none' : 'lax',
           },
         },
       },

@@ -60,13 +60,24 @@ export default function RootLayout() {
     // 设置全局错误处理
     // 捕获未处理的 Promise 拒绝
     const handleUnhandledRejection = (event) => {
+      console.error("🚨 Unhandled Promise Rejection:", event.reason);
       if (
         ErrorHandler.isWasmError(event.reason) ||
         ErrorHandler.isNetworkError(event.reason)
       ) {
         ErrorHandler.handleError(event.reason, "应用");
+      } else {
+        // 防止未处理的 Promise rejection 导致闪退
+        console.error("⚠️ Unhandled error caught:", event.reason);
       }
+      // 阻止默认行为（避免闪退）
+      event.preventDefault?.();
     };
+    
+    // 添加未处理的 Promise rejection 监听器
+    if (typeof window !== 'undefined') {
+      window.addEventListener?.('unhandledrejection', handleUnhandledRejection);
+    }
 
     // 在 React Native 中，我们需要监听全局错误
     const originalErrorHandler = global.ErrorUtils?.getGlobalHandler();
@@ -92,6 +103,10 @@ export default function RootLayout() {
     return () => {
       if (originalErrorHandler) {
         global.ErrorUtils?.setGlobalHandler(originalErrorHandler);
+      }
+      // 移除 Promise rejection 监听器
+      if (typeof window !== 'undefined') {
+        window.removeEventListener?.('unhandledrejection', handleUnhandledRejection);
       }
     };
   }, []);

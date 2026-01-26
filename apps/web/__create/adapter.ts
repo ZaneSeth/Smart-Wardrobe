@@ -66,19 +66,53 @@ export default function NeonAdapter(client: Pool): NeonAdapter {
 			return result.rowCount !== 0 ? result.rows[0] : null;
 		},
 
-		async createUser(user: Omit<AdapterUser, 'id'>) {
-			const { name, email, emailVerified, image } = user;
-			const sql = `
+		async createUser(user: AdapterUser | Omit<AdapterUser, 'id'>) {
+			const { name, email, emailVerified, image, id } = user as AdapterUser;
+			// 尝试使用提供的 id（可能是 UUID），如果失败则让数据库生成
+			if (id) {
+				try {
+					const sql = `
+          INSERT INTO auth_users (id, name, email, "emailVerified", image)
+          VALUES ($1, $2, $3, $4, $5)
+          RETURNING id, name, email, "emailVerified", image`;
+					const result = await client.query(sql, [
+						id,
+						name,
+						email,
+						emailVerified,
+						image,
+					]);
+					return result.rows[0];
+				} catch (error) {
+					// 如果插入 UUID 失败（表结构不支持），回退到不指定 id
+					console.error('❌ Failed to insert user with UUID id:', error.message);
+					console.error('错误详情:', error);
+					console.warn('⚠️ 回退到自动生成 id');
+					const sql = `
+          INSERT INTO auth_users (name, email, "emailVerified", image)
+          VALUES ($1, $2, $3, $4)
+          RETURNING id, name, email, "emailVerified", image`;
+					const result = await client.query(sql, [
+						name,
+						email,
+						emailVerified,
+						image,
+					]);
+					return result.rows[0];
+				}
+			} else {
+				const sql = `
         INSERT INTO auth_users (name, email, "emailVerified", image)
         VALUES ($1, $2, $3, $4)
         RETURNING id, name, email, "emailVerified", image`;
-			const result = await client.query(sql, [
-				name,
-				email,
-				emailVerified,
-				image,
-			]);
-			return result.rows[0];
+				const result = await client.query(sql, [
+					name,
+					email,
+					emailVerified,
+					image,
+				]);
+				return result.rows[0];
+			}
 		},
 		async getUser(id: string) {
 			const sql = 'select * from auth_users where id = $1';
@@ -97,7 +131,7 @@ export default function NeonAdapter(client: Pool): NeonAdapter {
 			}
 			const userData = result.rows[0];
 			const accountsData = await client.query(
-				'select * from auth_accounts where "providerAccountId" = $1',
+				'select * from auth_accounts where "userId" = $1',
 				[userData.id]
 			);
 			return {

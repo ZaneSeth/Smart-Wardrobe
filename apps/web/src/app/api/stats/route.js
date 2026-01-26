@@ -1,4 +1,4 @@
-import sql from "@/app/api/utils/sql";
+import { supabaseAdmin } from "@/utils/supabase";
 import queryCache from "@/app/api/utils/queryCache";
 
 export async function GET(request) {
@@ -24,29 +24,42 @@ export async function GET(request) {
       }
     }
 
-    // 🎯 基础统计查询 - 确保准确性
-    const baseStatsQuery = `
-      SELECT 
-        (SELECT COUNT(*) FROM clothing_items) as total_items,
-        (SELECT COUNT(*) FROM favorites) as total_favorites,
-        (SELECT COUNT(*) FROM outfits) as total_outfits,
-        (SELECT COUNT(*) FROM categories WHERE name != '所有分类') as total_categories,
-        (SELECT COUNT(*) FROM try_on_tasks WHERE status = 'completed') as total_try_ons,
-        (SELECT COUNT(DISTINCT clothing_item_id) FROM favorites) as unique_favorited_items
-    `;
+    // 🎯 基础统计查询 - 使用 Supabase client
+    const [
+      clothingItemsCount,
+      favoritesCount,
+      outfitsCount,
+      categoriesCount,
+      tryOnsCount,
+      uniqueFavoritedCount,
+    ] = await Promise.all([
+      supabaseAdmin.from("clothing_items").select("*", { count: "exact", head: true }),
+      supabaseAdmin.from("favorites").select("*", { count: "exact", head: true }),
+      supabaseAdmin.from("outfits").select("*", { count: "exact", head: true }),
+      supabaseAdmin.from("categories").select("*", { count: "exact", head: true }).neq("name", "所有分类"),
+      supabaseAdmin.from("try_on_tasks").select("*", { count: "exact", head: true }).eq("status", "completed"),
+      supabaseAdmin.from("favorites").select("clothing_item_id", { count: "exact" }),
+    ]);
 
-    const [baseStats] = await sql(baseStatsQuery);
+    const baseStats = {
+      total_items: clothingItemsCount.count || 0,
+      total_favorites: favoritesCount.count || 0,
+      total_outfits: outfitsCount.count || 0,
+      total_categories: categoriesCount.count || 0,
+      total_try_ons: tryOnsCount.count || 0,
+      unique_favorited_items: uniqueFavoritedCount.count || 0,
+    };
 
     let response = {
       timestamp: new Date().toISOString(),
       cache_enabled: cache,
       base_stats: {
-        total_items: parseInt(baseStats.total_items),
-        total_favorites: parseInt(baseStats.total_favorites),
-        total_outfits: parseInt(baseStats.total_outfits),
-        total_categories: parseInt(baseStats.total_categories),
-        total_try_ons: parseInt(baseStats.total_try_ons),
-        unique_favorited_items: parseInt(baseStats.unique_favorited_items),
+        total_items: baseStats.total_items,
+        total_favorites: baseStats.total_favorites,
+        total_outfits: baseStats.total_outfits,
+        total_categories: baseStats.total_categories,
+        total_try_ons: baseStats.total_try_ons,
+        unique_favorited_items: baseStats.unique_favorited_items,
       },
     };
 
@@ -54,26 +67,49 @@ export async function GET(request) {
     if (include.includes("all") || include.includes("categories")) {
       console.log("📊 Fetching category breakdown...");
 
-      const categoryStatsQuery = `
-        SELECT 
-          c.id as category_id,
-          c.name as category_name,
-          c.icon as category_icon,
-          COUNT(ci.id) as item_count
-        FROM categories c
-        LEFT JOIN clothing_items ci ON c.id = ci.category_id
-        WHERE c.name != '所有分类'
-        GROUP BY c.id, c.name, c.icon
-        ORDER BY item_count DESC, c.display_order ASC, c.name ASC
-      `;
+      // 获取所有分类
+      const { data: categories, error: categoriesError } = await supabaseAdmin
+        .from("categories")
+        .select("id, name, icon, display_order")
+        .neq("name", "所有分类")
+        .order("display_order");
 
-      const categoryStats = await sql(categoryStatsQuery);
+      if (categoriesError) throw categoriesError;
+
+      // 获取每个分类的物品数量
+      const categoryStats = await Promise.all(
+        (categories || []).map(async (cat) => {
+          const { count } = await supabaseAdmin
+            .from("clothing_items")
+            .select("*", { count: "exact", head: true })
+            .eq("category_id", cat.id);
+
+          return {
+            category_id: cat.id,
+            category_name: cat.name,
+            category_icon: cat.icon,
+            item_count: count || 0,
+            display_order: cat.display_order,
+          };
+        })
+      );
+
+      // 按 item_count 降序，然后按 display_order 和 name 排序
+      categoryStats.sort((a, b) => {
+        if (b.item_count !== a.item_count) {
+          return b.item_count - a.item_count;
+        }
+        if (a.display_order !== b.display_order) {
+          return (a.display_order || 0) - (b.display_order || 0);
+        }
+        return a.category_name.localeCompare(b.category_name);
+      });
 
       response.category_breakdown = categoryStats.map((cat) => ({
-        category_id: parseInt(cat.category_id),
+        category_id: cat.category_id,
         category_name: cat.category_name,
         category_icon: cat.category_icon,
-        item_count: parseInt(cat.item_count),
+        item_count: cat.item_count,
       }));
     }
 

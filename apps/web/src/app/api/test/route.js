@@ -29,11 +29,16 @@ export async function GET() {
       systemInfo.database = "not_configured";
     }
 
-    // 检查关键环境变量
+    // 检查关键环境变量（仅检查 Web API 相关的）
     const requiredEnvVars = [
-      "EXPO_PUBLIC_BASE_URL",
       "EXPO_PUBLIC_UPLOADCARE_PUBLIC_KEY",
-      "DOUBAO_API_KEY", // 添加视频生成API密钥检查
+    ];
+    
+    // 可选环境变量（用于信息显示）
+    const optionalEnvVars = [
+      "NEXT_PUBLIC_OPENWEATHER_API_KEY",
+      "REPLICATE_API_TOKEN",
+      "GPTSAPI_API_KEY",
     ];
 
     systemInfo.environment_variables = {};
@@ -42,14 +47,13 @@ export async function GET() {
         ? "set"
         : "missing";
     });
-
-    // 视频生成服务检查
-    systemInfo.video_generation = {
-      api_key_configured: process.env.DOUBAO_API_KEY ? true : false,
-      api_base_url: "https://ark.cn-beijing.volces.com/api/v3",
-      model: "doubao-seedance-1-0-pro-250528",
-      status: process.env.DOUBAO_API_KEY ? "ready" : "not_configured",
-    };
+    
+    // 添加可选环境变量状态
+    optionalEnvVars.forEach((envVar) => {
+      systemInfo.environment_variables[envVar] = process.env[envVar]
+        ? "set"
+        : "not_configured";
+    });
 
     console.log("✅ Health check completed:", systemInfo);
 
@@ -63,15 +67,11 @@ export async function GET() {
         outfits: "/api/outfits",
         favorites: "/api/favorites",
         ai_enhanced_analysis: "/api/clothing/ai-enhanced-analysis",
-        video_generation: "/api/video-generation", // 添加视频生成端点
       },
       ai_capabilities: {
         gpt_vision: "available",
         core_ml_simulation: "available",
         hybrid_processing: "enabled",
-        video_generation: process.env.DOUBAO_API_KEY
-          ? "available"
-          : "not_configured",
       },
     });
   } catch (error) {

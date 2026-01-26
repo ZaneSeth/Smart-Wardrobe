@@ -1,17 +1,21 @@
-import sql from "@/app/api/utils/sql";
+import { supabaseAdmin } from "@/utils/supabase";
 
 export async function GET() {
   try {
-    const categories = await sql`
-      SELECT * FROM categories 
-      ORDER BY display_order
-    `;
+    const { data: categories, error } = await supabaseAdmin
+      .from("categories")
+      .select("*")
+      .order("display_order");
 
-    return Response.json({ categories });
+    if (error) {
+      throw error;
+    }
+
+    return Response.json({ categories: categories || [] });
   } catch (error) {
     console.error("Error fetching categories:", error);
     return Response.json(
-      { error: "Failed to fetch categories" },
+      { error: "Failed to fetch categories", details: error.message },
       { status: 500 },
     );
   }

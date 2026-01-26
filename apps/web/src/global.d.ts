@@ -12,6 +12,5 @@ declare module 'npm:stripe' {
 	export default Stripe;
 }
 declare module '@auth/create/react' {
-	import { SessionProvider } from '@auth/react';
-	export { SessionProvider };
+	export { SessionProvider, useSession, signIn, signOut } from '@hono/auth-js/react';
 }

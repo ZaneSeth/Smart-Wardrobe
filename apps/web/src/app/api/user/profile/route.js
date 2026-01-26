@@ -1,4 +1,4 @@
-import sql from "@/app/api/utils/sql";
+import { supabaseAdmin } from "@/utils/supabase";
 import { auth } from "@/auth";
 
 // 获取用户资料
@@ -12,38 +12,34 @@ export async function GET() {
     const userId = session.user.id;
 
     // 从 auth_users 表获取基本信息
-    const authUsers = await sql`
-      SELECT id, name, email, image 
-      FROM auth_users 
-      WHERE id = ${userId} 
-      LIMIT 1
-    `;
+    const { data: authUsers, error: authError } = await supabaseAdmin
+      .from('auth_users')
+      .select('id, name, email, image')
+      .eq('id', userId)
+      .limit(1)
+      .single();
 
-    if (!authUsers || authUsers.length === 0) {
+    if (authError || !authUsers) {
       return Response.json({ error: "用户不存在" }, { status: 404 });
     }
 
-    const authUser = authUsers[0];
-
     // 从 user_profiles 表获取扩展信息
-    const profiles = await sql`
-      SELECT username, bio, avatar_url, preferences, created_at, updated_at
-      FROM user_profiles
-      WHERE user_id = ${userId}
-      LIMIT 1
-    `;
-
-    const profile = profiles && profiles.length > 0 ? profiles[0] : null;
+    const { data: profile, error: profileError } = await supabaseAdmin
+      .from('user_profiles')
+      .select('username, bio, avatar_url, preferences, created_at, updated_at')
+      .eq('user_id', userId)
+      .limit(1)
+      .maybeSingle();
 
     // 合并数据
     const user = {
-      id: authUser.id,
-      email: authUser.email,
-      name: authUser.name,
-      image: authUser.image,
+      id: authUsers.id,
+      email: authUsers.email,
+      name: authUsers.name,
+      image: authUsers.image,
       username: profile?.username || null,
       bio: profile?.bio || null,
-      avatar_url: profile?.avatar_url || authUser.image,
+      avatar_url: profile?.avatar_url || authUsers.image,
       preferences: profile?.preferences || {},
       profile_created_at: profile?.created_at || null,
       profile_updated_at: profile?.updated_at || null,
@@ -69,64 +65,68 @@ export async function PUT(request) {
     const { username, bio, avatar_url, preferences } = body || {};
 
     // 检查用户资料是否已存在
-    const existingProfiles = await sql`
-      SELECT id FROM user_profiles WHERE user_id = ${userId} LIMIT 1
-    `;
+    const { data: existingProfile } = await supabaseAdmin
+      .from('user_profiles')
+      .select('id')
+      .eq('user_id', userId)
+      .limit(1)
+      .maybeSingle();
 
-    if (existingProfiles && existingProfiles.length > 0) {
+    if (existingProfile) {
       // 更新现有资料
       const setClauses = [];
       const values = [];
       let paramCounter = 1;
 
+      // 构建更新对象
+      const updateData = {};
+
       if (typeof username === "string" && username.trim().length > 0) {
         // 检查用户名是否已被占用
-        const duplicateCheck = await sql`
-          SELECT id FROM user_profiles 
-          WHERE username = ${username.trim()} 
-          AND user_id != ${userId}
-          LIMIT 1
-        `;
+        const { data: duplicateCheck } = await supabaseAdmin
+          .from('user_profiles')
+          .select('id')
+          .eq('username', username.trim())
+          .neq('user_id', userId)
+          .limit(1)
+          .maybeSingle();
 
-        if (duplicateCheck && duplicateCheck.length > 0) {
+        if (duplicateCheck) {
           return Response.json({ error: "该用户名已被占用" }, { status: 400 });
         }
 
-        setClauses.push(`username = $${paramCounter++}`);
-        values.push(username.trim());
+        updateData.username = username.trim();
       }
 
       if (typeof bio === "string") {
-        setClauses.push(`bio = $${paramCounter++}`);
-        values.push(bio.trim());
+        updateData.bio = bio.trim();
       }
 
       if (typeof avatar_url === "string") {
-        setClauses.push(`avatar_url = $${paramCounter++}`);
-        values.push(avatar_url);
+        updateData.avatar_url = avatar_url;
       }
 
       if (preferences && typeof preferences === "object") {
-        setClauses.push(`preferences = $${paramCounter++}`);
-        values.push(JSON.stringify(preferences));
+        updateData.preferences = preferences;
       }
 
-      if (setClauses.length === 0) {
+      if (Object.keys(updateData).length === 0) {
         return Response.json({ error: "没有需要更新的字段" }, { status: 400 });
       }
 
-      // 添加 updated_at
-      setClauses.push(`updated_at = CURRENT_TIMESTAMP`);
+      // 更新资料
+      const { data: updated, error: updateError } = await supabaseAdmin
+        .from('user_profiles')
+        .update(updateData)
+        .eq('user_id', userId)
+        .select('username, bio, avatar_url, preferences, updated_at')
+        .single();
 
-      const updateQuery = `
-        UPDATE user_profiles 
-        SET ${setClauses.join(", ")} 
-        WHERE user_id = $${paramCounter}
-        RETURNING username, bio, avatar_url, preferences, updated_at
-      `;
+      if (updateError) {
+        throw updateError;
+      }
 
-      const updated = await sql(updateQuery, [...values, userId]);
-      return Response.json({ profile: updated[0] });
+      return Response.json({ profile: updated });
     } else {
       // 创建新资料
       const insertData = {
@@ -139,24 +139,35 @@ export async function PUT(request) {
 
       // 检查用户名是否已被占用
       if (insertData.username) {
-        const duplicateCheck = await sql`
-          SELECT id FROM user_profiles 
-          WHERE username = ${insertData.username}
-          LIMIT 1
-        `;
+        const { data: duplicateCheck } = await supabaseAdmin
+          .from('user_profiles')
+          .select('id')
+          .eq('username', insertData.username)
+          .limit(1)
+          .maybeSingle();
 
-        if (duplicateCheck && duplicateCheck.length > 0) {
+        if (duplicateCheck) {
           return Response.json({ error: "该用户名已被占用" }, { status: 400 });
         }
       }
 
-      const inserted = await sql`
-        INSERT INTO user_profiles (user_id, username, bio, avatar_url, preferences)
-        VALUES (${insertData.user_id}, ${insertData.username}, ${insertData.bio}, ${insertData.avatar_url}, ${insertData.preferences}::jsonb)
-        RETURNING username, bio, avatar_url, preferences, created_at, updated_at
-      `;
+      const { data: inserted, error: insertError } = await supabaseAdmin
+        .from('user_profiles')
+        .insert({
+          user_id: insertData.user_id,
+          username: insertData.username,
+          bio: insertData.bio,
+          avatar_url: insertData.avatar_url,
+          preferences: insertData.preferences === "{}" ? {} : JSON.parse(insertData.preferences),
+        })
+        .select('username, bio, avatar_url, preferences, created_at, updated_at')
+        .single();
 
-      return Response.json({ profile: inserted[0] });
+      if (insertError) {
+        throw insertError;
+      }
+
+      return Response.json({ profile: inserted });
     }
   } catch (err) {
     console.error("PUT /api/user/profile 错误:", err);
